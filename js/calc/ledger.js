@@ -78,6 +78,9 @@ function anchorNote(o) { const ids = [o.ac, o.t === "t" ? o.to : null].filter(Bo
 function opsBetween(a, b) { return allOps().filter(o => o.d >= a && o.d < b); }
 function opRUB(o) { return toRUB(o.a, opCur(o), o.d.slice(0, 7)); }
 function nowBal() { const b = {}; for (const a of accs()) if (!a.archived) b[a.id] = balanceAt(a.id, TODAYS); return b; }
+/* Разложение изменения капитала между снимками A и B (B = "now" — по сегодня).
+   fx — переоценка остатков на дату A; потоки периода (доходы, траты, переводы) берутся по курсу на конец периода:
+   так изменение капитала = fx + потоки точно, и курсовой эффект на деньги, пришедшие внутри периода, не попадает в сбережения. */
 function decomp(A, B, pf) {
   const now = B === "now", ba = snap(A).bal || {}, bb = now ? nowBal() : (snap(B).bal || {}), ma = A.slice(0, 7), mb = now ? curM() : B.slice(0, 7);
   const ids = new Set([...Object.keys(ba), ...Object.keys(bb)]);
@@ -91,7 +94,7 @@ function decomp(A, B, pf) {
   }
   let oneoff = 0, flowsInv = 0, income = 0, spent = 0, xfer = 0; const withInv = !pf || pf === "all" || pf === "inv";
   for (const o of (now ? allOps().filter(o => o.d >= A && o.d <= TODAYS) : opsBetween(A, B))) {
-    const v = opRUB(o), ta = acc(o.ac), tt = o.to ? acc(o.to) : null;
+    const v = toRUB(o.a, opCur(o), mb), ta = acc(o.ac), tt = o.to ? acc(o.to) : null;
     xfer += pfXfer(o, pf) * v;
     if (pf && pf !== "all" && !(pfHas(ta, pf) || (o.t === "t" && pfHas(tt, pf)))) continue;
     const isInv = x => x && (x.type === "broker" || x.type === "fund");

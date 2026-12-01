@@ -104,10 +104,18 @@ function vReconcile() {
     R += '<section class="sec"><h2 style="padding:0 4px">Итог: ' + dLabel(prevK) + ' → ' + dLabel(D0) + '</h2><div class="card" style="display:flex;flex-direction:column;gap:9px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span>Капитал</span><span class="n ' + (dc.delta >= 0 ? "pos" : "neg") + '" style="font-size:20px;font-weight:700">' + D(dc.delta, mb, { sign: true }) + '</span></div>' +
       [["Курсовая разница", dc.fx], ["Брокер и фонды", dc.inv], ["Разовые поступления", dc.oneoff]].filter(x => Math.abs(x[1]) > 0.5).map(x => '<div class="n" style="display:flex;justify-content:space-between;font-size:15px;color:var(--label2)"><span>' + x[0] + '</span><span>' + D(x[1], mb, { sign: true }) + '</span></div>').join("") +
       '<div class="n" style="display:flex;justify-content:space-between;font-size:15px;font-weight:600;border-top:1px solid var(--sep);padding-top:9px"><span>Сбережения</span><span>' + D(dc.save, mb, { sign: true }) + '</span></div></div></section>';
-    const est = dc.income - dc.save;
-    R += '<section class="sec"><div class="warn" style="display:flex;flex-direction:column;gap:10px"><b style="font-size:13px;text-transform:uppercase;letter-spacing:.02em">Траты за период</b><span>В журнале: доходы ' + D(dc.income, mb) + ', расходы ' + D(dc.spent, mb) + '.' + (dc.income > 0 ? ' По сверке траты ≈ доходы − сбережения = <b class="n">' + D(est, mb) + '</b>.' : ' Доход не записан — введите его, и траты посчитаются как доход минус сбережения.') + '</span>' +
-      '<div style="display:flex;gap:8px;align-items:center"><label for="rc-inc" style="flex:none">Доход, ₽</label><input id="rc-inc" class="n" inputmode="decimal" placeholder="' + (dc.income > 0 ? "уже учтен" : "сумма за период") + '" style="flex:1;min-width:0;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:16px"></div>' +
-      '<button class="btn alt" data-act="untracked" data-a="' + prevK + '" data-b="' + D0 + '" style="height:44px;font-size:15px">Записать неучтенные траты</button></div></section>';
+    const est = dc.income - dc.save, gap = est - dc.spent, tol = Math.max(dc.income * 0.005, 1);
+    const btn = (act, label) => '<button class="btn alt" data-act="' + act + '" data-a="' + prevK + '" data-b="' + D0 + '" style="height:44px;font-size:15px">' + label + '</button>';
+    let body;
+    if (!(dc.income > 0)) body = '<span>В журнале: доходов нет, расходы ' + D(dc.spent, mb) + '. Введите доход за период — траты посчитаются как доход минус сбережения.</span>' +
+      '<div style="display:flex;gap:8px;align-items:center"><label for="rc-inc" style="flex:none">Доход, ₽</label><input id="rc-inc" class="n" inputmode="decimal" placeholder="сумма за период" style="flex:1;min-width:0;border:0;background:var(--card);border-radius:12px;padding:10px 12px;font-size:16px"></div>' + btn("untracked", "Записать неучтенные траты");
+    else {
+      body = '<span>В журнале: доходы ' + D(dc.income, mb) + ', расходы ' + D(dc.spent, mb) + '. По сверке траты ≈ доходы − сбережения = <b class="n">' + D(est, mb) + '</b>.</span>';
+      if (gap > tol) body += '<span>Не записано трат ≈ <b class="n">' + D(gap, mb) + '</b>.</span>' + btn("untracked", "Записать неучтенные траты");
+      else if (gap < -tol) body += '<span>Сбережения выросли больше, чем объясняет журнал, на <b class="n">' + D(-gap, mb) + '</b> — это доход, которого нет в журнале (например, проценты по вкладам).</span>' + btn("untrackedinc", "Записать как проценты");
+      else body += '<span class="pos" style="font-weight:600">Журнал сходится со сверкой.</span>';
+    }
+    R += '<section class="sec"><div class="warn" style="display:flex;flex-direction:column;gap:10px"><b style="font-size:13px;text-transform:uppercase;letter-spacing:.02em">Траты за период</b>' + body + '<span style="font-size:13px;opacity:.75">Операции периода пересчитаны по курсу на ' + dLabel(D0) + '.</span></div></section>';
   }
   return html + cols(L, R);
 }
@@ -191,6 +199,19 @@ App.actions({
     if (!(dc.income > 0)) ops.push({ id: uid("o"), d: dEnd, t: "i", a: Math.round(fromRUB(inp, main.cur, t.dataset.b.slice(0, 7))), ac: main.id, c: "Зарплата", n: "по сверке" });
     try { for (const o of ops) await putOp(o); } catch (e) { return; }
     render(); toast("Записано: неучтенные траты " + D(est, t.dataset.b.slice(0, 7)));
+  },
+  untrackedinc: async t => {
+    const A = t.dataset.a, B = t.dataset.b, dc = decomp(A, B), gap = dc.save - (dc.income - dc.spent);
+    if (!(gap > 1)) return toast("Неучтенного дохода нет");
+    const ba = snap(A).bal || {}, bb = snap(B).bal || {}, mb = B.slice(0, 7);
+    const deps = accs().filter(a => a.inCap && !a.archived && a.type === "deposit").map(a => [a, toRUB((bb[a.id] || 0) - (ba[a.id] || 0), a.cur, mb)]).sort((x, y) => y[1] - x[1]);
+    const pref = acc(mySt().untrackedAcc);
+    const to = deps.length && deps[0][1] > 0 ? deps[0][0] : (pref && !pref.archived ? pref : accs().find(a => !a.archived && a.inCap));
+    if (!to) return toast("Нет счета для записи");
+    const dEnd = iso(new Date(new Date(B + "T00:00:00").getTime() - 864e5));
+    const op = { id: uid("o"), d: dEnd, t: "i", a: Math.round(fromRUB(gap, to.cur, mb)), ac: to.id, c: "Проценты", n: "по сверке " + dLabel(A) + " → " + dLabel(B) };
+    try { await putOp(op); } catch (e) { return; }
+    render(); toast("Записано: проценты " + D(gap, mb) + " · " + to.name);
   },
   debt: t => openSheet({ kind: "debt", id: t.dataset.id, title: "Долг" }),
   newdebt: () => openSheet({ kind: "debtev", k: "new", d: TODAYS, a: "", r: "", name: "", cur: "RUB", title: "Новый должник" }),
